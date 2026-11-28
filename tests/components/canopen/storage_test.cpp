@@ -17,7 +17,8 @@ namespace fs = std::filesystem;
 static constexpr uint32_t SAVE = 0x65766173;  // "save"
 static constexpr uint32_t LOAD = 0x64616F6C;  // "load"
 
-// One boot of a node with one RPDO (default COB-ID cob_id): a new instance is a reboot with the same preferences.
+// One boot of a node with one RPDO (default COB-ID cob_id) and one TPDO: a new instance is a reboot with the same
+// preferences.
 struct Node {
   FakeCanbus bus;
   TestHub hub{&this->bus};
@@ -25,13 +26,15 @@ struct Node {
 
   explicit Node(uint32_t cob_id = 0x1B2) {
     auto &od = this->hub.get_od();
-    od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &this->command, 4);
+    od.add_var(0x2012, OD_READ_WRITE | OD_RPDO | OD_TPDO, &this->command, 4);
     this->hub.configure_rpdo(0, cob_id, {{0x2012, 0, 32}});
+    this->hub.configure_tpdo(0, 0x192, {{0x2012, 0, 32}});
     this->hub.setup();
   }
-  uint16_t event_timer() {
+  // the event timer of the RPDO (0x1400) or the TPDO (0x1800)
+  uint16_t event_timer(uint16_t index = 0x1400) {
     uint16_t value = 0;
-    EXPECT_EQ(OD_get_u16(this->hub.get_od().find(0x1400), 5, &value, true), ODR_OK);
+    EXPECT_EQ(OD_get_u16(this->hub.get_od().find(index), 5, &value, true), ODR_OK);
     return value;
   }
   OdResult write_u16(uint16_t index, uint8_t sub, uint16_t value) {
@@ -72,6 +75,7 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
     EXPECT_EQ(caps, 1u);  // restores
     // the host changes the RPDO (over SDO: through the same handlers) and saves the communication parameters
     EXPECT_EQ(a->write_u16(0x1400, 5, 500), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(a->write_u16(0x1800, 5, 300), OdResult::OD_RESULT_OK);
     EXPECT_NE(a->write_u32(0x1010, 2, 0x12345678), OdResult::OD_RESULT_OK);  // not the "save" signature
     EXPECT_EQ(a->write_u32(0x1010, 2, SAVE), OdResult::OD_RESULT_OK);
   }
@@ -80,6 +84,7 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
     auto b = std::make_unique<Node>();
     ASSERT_FALSE(b->hub.is_failed());
     EXPECT_EQ(b->event_timer(), 500u);
+    EXPECT_EQ(b->event_timer(0x1800), 300u);
     // restore the defaults: from the next boot on
     EXPECT_EQ(b->write_u32(0x1011, 2, LOAD), OdResult::OD_RESULT_OK);
     EXPECT_EQ(b->event_timer(), 500u);
@@ -87,6 +92,7 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
   {
     auto c = std::make_unique<Node>();
     EXPECT_EQ(c->event_timer(), 0u);
+    EXPECT_EQ(c->event_timer(0x1800), 0u);
     // "all" (sub 1) stores them too
     EXPECT_EQ(c->write_u16(0x1400, 5, 700), OdResult::OD_RESULT_OK);
     EXPECT_EQ(c->write_u32(0x1010, 1, SAVE), OdResult::OD_RESULT_OK);
