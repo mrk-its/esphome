@@ -21,7 +21,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         enable_sdo_client()
         enable_nmt_master()
         enable_node_monitor()
-        enable_pdo()
+        enable_pdo(storage=True)
         # sdo_block_test.cpp: the announced download block size
         enable_sdo_block(16)
         # the C++ unit test build has no hub config to count heartbeat clients from
