@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA
+from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA, enable_sdo_block
 from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
@@ -22,7 +22,7 @@ def test_codegen(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Heartbeat clients become monitor_node() calls, node options setters, triggers callbacks."""
+    """Heartbeat clients become monitor_node() calls, triggers become callbacks."""
     main_cpp = generate_main(component_config_path("canopen.yaml"))
 
     assert "canopen::CANopenComponent(can_bus, 16)" in main_cpp
@@ -52,6 +52,13 @@ def test_codegen(
         "::canopen_node->write_sdo(1, 0x1017, 0x00, -1, 2, canopen::sdo_write_reply"
         "<nullptr, esphome__lambdaaction_id_5__fn>, nullptr);"
     ) in main_cpp
+    # SDO block transfer: the CANopenNode configuration and the define for dump_config()
+    assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
+    assert "-DCO_CONFIG_SDO_SRV_BUFFER_SIZE=900" in CORE.build_flags
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+    assert "-DCO_CONFIG_CRC16=0x01" in CORE.build_flags
+    defines = {d.name: str(d.value) for d in CORE.defines}
+    assert defines["CANOPEN_SDO_BLOCK_SIZE"] == "16"
     # canopen.nmt: no action class, a static function calling the hub
     assert (
         "canopen_node->send_nmt(1, canopen::NMTCommand::NMT_COMMAND_PRE_OPERATIONAL);"
@@ -64,6 +71,7 @@ def test_defaults() -> None:
     assert config["heartbeat_interval"].total_milliseconds == 5000
     assert config["heartbeat_clients"] == []
     assert config["nmt_startup"] == "operational"
+    assert "sdo_block_size" not in config  # segmented only
     assert config["identity"] == {
         "vendor_id": 0,
         "product_code": 0,
@@ -159,16 +167,19 @@ def test_register_node(
     assert {
         "USE_CANOPEN_SDO_CLIENT",
         "USE_CANOPEN_NMT_MASTER",
+        "USE_CANOPEN_PDO",
         "USE_CANOPEN_EMCY",  # on_node_emcy()
     } <= _defines()
+    # segmented only (block transfer is optional in servers, CANopenNode's client doesn't fall back)
     assert "-DCO_CONFIG_SDO_CLI=0x0B" in CORE.build_flags
     assert "-DCO_CONFIG_FIFO=0x01" in CORE.build_flags
     assert "-DCO_CONFIG_NMT=0x03" in CORE.build_flags
+    assert "-DCO_CONFIG_PDO=0x402F" in CORE.build_flags
 
 
 @pytest.mark.parametrize(
     ("yaml", "monitor"),
-    [("canopen.yaml", True), ("profile.yaml", True), ("node.yaml", False)],
+    [("canopen.yaml", True), ("profile.yaml", True), ("no_ota.yaml", False)],
 )
 def test_node_monitor_only_when_used(
     generate_main: Callable[[str | Path], str],
@@ -264,6 +275,47 @@ def test_client_only_hub_per_bus(component_config_path: Callable[[str], Path]) -
     assert read_config({}) is not None
 
 
+def test_sdo_block_size_differs(
+    component_config_path: Callable[[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """sdo_block_size is a CANopenNode build flag: one value for every node of the firmware."""
+    CORE.config_path = component_config_path("block_size_differs.yaml")
+    assert read_config({}) is None
+    assert "sdo_block_size applies to every canopen node" in capsys.readouterr().out
+
+
+def test_enable_sdo_block_prefers_configured_size() -> None:
+    """A component's default block size doesn't override a node's sdo_block_size, whatever the order."""
+    CORE.config = {"canopen": [{"node_id": 1}, {"node_id": 2, "sdo_block_size": 32}]}
+    enable_sdo_block(16)
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=32" in CORE.build_flags
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" not in CORE.build_flags
+
+
+def test_ota_only_when_requested(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The program download objects and SDO block transfer come with `ota: - platform: canopen` only."""
+    main_cpp = generate_main(component_config_path("no_ota.yaml"))
+    assert "CANopenOTAComponent" not in main_cpp
+    assert "-DCO_CONFIG_CRC16=0x01" not in CORE.build_flags
+    assert "CANOPEN_SDO_BLOCK_SIZE" not in {define.name for define in CORE.defines}
+
+
+def test_ota_codegen(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("ota.yaml"))
+    assert "canopen::CANopenOTAComponent()" in main_cpp
+    assert "->set_canopen(canopen_node);" in main_cpp
+    assert "->set_reboot(false);" in main_cpp
+    # block transfer at the default size: the hub's sdo_block_size isn't set
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+
+
 def _defines() -> set[str]:
     return {define.name for define in CORE.defines}
 
@@ -308,6 +360,7 @@ def test_client_only_codegen(
         {"nmt_startup": "pre_operational"},
         {"identity": {"vendor_id": 1}},
         {"device_name": "x"},
+        {"sdo_block_size": 16},
         {"nmt_master": True},
     ],
 )
@@ -337,6 +390,7 @@ def test_client_only_defaults() -> None:
 @pytest.mark.parametrize(
     ("yaml", "message"),
     [
+        ("client_only_ota.yaml", "ota canopen needs a CANopen node"),
         (
             "sdo_client_false_client_only.yaml",
             "sdo_client applies to every canopen hub of the firmware",
@@ -389,13 +443,13 @@ def test_sdo_client_auto(
     component_config_path: Callable[[str], Path],
 ) -> None:
     """A node compiles the client only if something uses it."""
-    generate_main(component_config_path("node.yaml"))
+    generate_main(component_config_path("no_ota.yaml"))
     assert "USE_CANOPEN_SDO_CLIENT" not in _defines()
 
 
 @pytest.mark.parametrize(
     ("yaml", "master"),
-    [("nmt_master_true.yaml", True), ("node.yaml", False)],
+    [("nmt_master_true.yaml", True), ("no_ota.yaml", False)],
 )
 def test_nmt_master_only_when_used(
     generate_main: Callable[[str | Path], str],
