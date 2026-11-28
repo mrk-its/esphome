@@ -102,6 +102,7 @@ struct Call {
   SDOReply reply;
   std::string data;
 };
+
 // on a running hub: the requests carry the node's id, the replies its context; cancel_sdo() drops only its own
 // requests; NMT commands address the node; the state follows its heartbeats
 TEST(CanopenNode, ForwardsOnARunningHub) {
@@ -116,7 +117,7 @@ TEST(CanopenNode, ForwardsOnARunningHub) {
   std::vector<Call> recorded;
   static std::vector<Call> *calls = nullptr;
   calls = &recorded;
-  auto record_call = +[](void *context, const SDOReply &reply) {
+  auto record_call = [](void *context, const SDOReply &reply) {
     std::string data;
     if (reply.data != nullptr)
       data.assign(reinterpret_cast<const char *>(reply.data), reply.len);
