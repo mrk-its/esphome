@@ -322,6 +322,9 @@ void CANopenComponent::send_upload_block_() {
   CO_SDOserver_t *srv = this->co_->SDOserver;
   if (srv->state != CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ)
     return;
+  // inside the processing guard, as process_node_(): an NMT command from a callback in a send (logger.on_message) is
+  // applied by the next processing, not by a nested one that would send the next segment before this one
+  this->processing_ = true;
   const CO_NMT_internalState_t nmt = CO_NMT_getInternalState(this->co_->NMT);
   const bool pre_or_operational = nmt == CO_NMT_PRE_OPERATIONAL || nmt == CO_NMT_OPERATIONAL;
   const uint32_t start = micros();
@@ -334,6 +337,7 @@ void CANopenComponent::send_upload_block_() {
       break;
     CO_SDOserver_process(srv, pre_or_operational, 0, nullptr);
   }
+  this->processing_ = false;
 }
 #endif
 
