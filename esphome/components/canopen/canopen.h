@@ -41,8 +41,8 @@ void discard_pending_tx(CO_CANmodule_t *mod, CO_CANtx_t *buf);
 inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<NMTState>(state); }
 
 // Other components configure the node in two phases:
-// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos() and node monitoring
-//   (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
+// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos(), enable_sdo_block() and
+//   node monitoring (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
 // - Before the hub's setup(): OD entries and handlers (get_od(), declared with canopen.request_od()),
 //   configure_tpdo() / configure_rpdo() (declared with canopen.request_pdos()), identity and
 //   device information, from codegen setters or a setup() with priority above the hub's
@@ -58,7 +58,7 @@ inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<
 // driver, frame reception and transmission), device_info.cpp (identity, device information, SDO server), od.cpp
 // (the object dictionary), od_handler.cpp (OD handlers), node_monitor.cpp (heartbeat consumer), frames.cpp (raw
 // frames, heartbeat / EMCY callbacks), sdo_client.cpp, nmt_master.cpp, pdo.cpp and pdo_storage.cpp (0x1010 / 0x1011,
-// optional). canopen_node.h: base of profile components.
+// optional). canopen_node.h: base of profile components. OTA: ota/.
 class CANopenComponent : public Component {
  public:
   // CiA 301 node ids are 1..127; 0 is reserved (NMT broadcast), so it can't clash with a real node. It's also
