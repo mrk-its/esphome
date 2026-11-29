@@ -65,7 +65,7 @@ def test_codegen(
     assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
     assert "-DCO_CONFIG_SDO_SRV_BUFFER_SIZE=900" in CORE.build_flags
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
-    assert "-DCO_CONFIG_CRC16=0x01" in CORE.build_flags
+    assert "-DCO_CONFIG_CRC16=0x03" in CORE.build_flags  # enabled, ours
     defines = {d.name: str(d.value) for d in CORE.defines}
     assert defines["CANOPEN_SDO_BLOCK_SIZE"] == "16"
     # canopen.nmt: no action class, a static function calling the hub
@@ -394,7 +394,7 @@ def test_ota_only_when_requested(
     """The program download objects and SDO block transfer come with `ota: - platform: canopen` only."""
     main_cpp = generate_main(component_config_path("no_ota.yaml"))
     assert "CANopenOTAComponent" not in main_cpp
-    assert "-DCO_CONFIG_CRC16=0x01" not in CORE.build_flags
+    assert not any(flag.startswith("-DCO_CONFIG_CRC16") for flag in CORE.build_flags)
     assert "CANOPEN_SDO_BLOCK_SIZE" not in {define.name for define in CORE.defines}
 
 
