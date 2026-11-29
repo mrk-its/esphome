@@ -63,7 +63,10 @@ def test_codegen(
     ) in main_cpp
     # SDO block transfer: the CANopenNode configuration and the define for dump_config()
     assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
-    assert "-DCO_CONFIG_SDO_SRV_BUFFER_SIZE=900" in CORE.build_flags
+    # the buffer is CANopenNode's default for the block size
+    assert not any(
+        f.startswith("-DCO_CONFIG_SDO_SRV_BUFFER_SIZE") for f in CORE.build_flags
+    )
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
     assert "-DCO_CONFIG_CRC16=0x03" in CORE.build_flags  # enabled, ours
     defines = {d.name: str(d.value) for d in CORE.defines}
@@ -265,7 +268,7 @@ def test_pdo_storage_only_when_asked(
 
 @pytest.mark.parametrize(
     ("yaml", "monitor"),
-    [("canopen.yaml", True), ("profile.yaml", True), ("node.yaml", False)],
+    [("canopen.yaml", True), ("profile.yaml", True), ("no_ota.yaml", False)],
 )
 def test_node_monitor_only_when_used(
     generate_main: Callable[[str | Path], str],
@@ -377,15 +380,30 @@ def test_enable_sdo_block_bool_size() -> None:
     assert {d.name: str(d.value) for d in CORE.defines}["CANOPEN_SDO_BLOCK_SIZE"] == "1"
 
 
-def test_sdo_block_only_when_requested(
+def test_ota_only_when_requested(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Without sdo_block_size (or a component's enable_sdo_block()) the server is segmented only."""
-    generate_main(component_config_path("node.yaml"))
-    assert not any(flag.startswith("-DCO_CONFIG_SDO_SRV") for flag in CORE.build_flags)
+    """The program download objects and SDO block transfer come with `ota: - platform: canopen` only."""
+    main_cpp = generate_main(component_config_path("no_ota.yaml"))
+    assert "CANopenOTAComponent" not in main_cpp
     assert not any(flag.startswith("-DCO_CONFIG_CRC16") for flag in CORE.build_flags)
-    assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
+    assert "CANOPEN_SDO_BLOCK_SIZE" not in {define.name for define in CORE.defines}
+
+
+def test_ota_codegen(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("ota.yaml"))
+    assert "canopen::CANopenOTAComponent()" in main_cpp
+    assert "->set_canopen(canopen_node);" in main_cpp
+    assert "->set_reboot(false);" in main_cpp
+    # block transfer at the default size: the hub's sdo_block_size isn't set
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+    # the node's own entries (6 vars, 0x1018 and 0x1200 with 8 subs) plus the program download objects (4 records
+    # of 2 subs, handlers on 0x1F50 / 0x1F51)
+    assert "static canopen::OdTable<6, 0, 6, 16, 2> " in main_cpp
 
 
 def _defines() -> set[str]:
@@ -465,6 +483,7 @@ def test_client_only_defaults() -> None:
 @pytest.mark.parametrize(
     ("yaml", "message"),
     [
+        ("client_only_ota.yaml", "ota canopen needs a CANopen node"),
         (
             "sdo_client_false_client_only.yaml",
             "sdo_client applies to every canopen hub of the firmware",
@@ -519,13 +538,13 @@ def test_sdo_client_auto(
     component_config_path: Callable[[str], Path],
 ) -> None:
     """A node compiles the client only if something uses it."""
-    generate_main(component_config_path("node.yaml"))
+    generate_main(component_config_path("no_ota.yaml"))
     assert "USE_CANOPEN_SDO_CLIENT" not in _defines()
 
 
 @pytest.mark.parametrize(
     ("yaml", "master"),
-    [("nmt_master_true.yaml", True), ("node.yaml", False)],
+    [("nmt_master_true.yaml", True), ("no_ota.yaml", False)],
 )
 def test_nmt_master_only_when_used(
     generate_main: Callable[[str | Path], str],
