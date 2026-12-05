@@ -92,5 +92,7 @@ async def to_code(config: ConfigType) -> None:
     await ota_to_code(var, config)
     await cg.register_component(var, config)
     cg.add_define("USE_WEBSERVER_OTA")
+    # no MD5: the ESP8266 backend checks the image by its structure instead
+    cg.add_define("USE_OTA_WITHOUT_MD5")
     if CORE.is_esp32:
         add_idf_component(name="zorxx/multipart-parser", ref="1.0.1")
