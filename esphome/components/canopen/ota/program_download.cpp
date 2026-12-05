@@ -155,6 +155,15 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
     this->flash_status_ = FLASH_IN_PROGRESS;
   }
   if (count > 0) {
+    // The image goes uncompressed: a gzip one is refused before anything is written. Without an MD5 no backend can
+    // check its stream (ESP8266 commits a truncated one). The first byte only, as a chunk may split the gzip header;
+    // no uncompressed image starts with it (ESP32 / ESP8266 0xE9, MCUboot 0x3d).
+    static constexpr uint8_t GZIP_MAGIC_1 = 0x1F;
+    if (this->received_ == 0 && data[0] == GZIP_MAGIC_1) {
+      ESP_LOGE(TAG, "Compressed image: send firmware.bin, not .bin.gz");
+      this->fail_(ota::OTA_RESPONSE_ERROR_MAGIC);
+      return OdResult::OD_RESULT_HARDWARE;
+    }
 #ifdef USE_OTA_MCUBOOT
     // MCUboot's IMAGE_MAGIC 0x96f3b83d, little endian
     static constexpr uint8_t MCUBOOT_MAGIC[4] = {0x3d, 0xb8, 0xf3, 0x96};
