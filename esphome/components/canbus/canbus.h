@@ -240,6 +240,8 @@ class Canbus : public Component {
 #endif
   }
   virtual CanStatus get_status() { return {}; }
+  /// Upstream: the last receive pass stopped at max_frames_per_loop. This canbus has no such cap, so never.
+  bool rx_capped() const { return false; }
 
   /// The frame is only valid during the call.
   template<typename F> void add_frame_callback(F &&callback) { this->frame_callbacks_.add(std::forward<F>(callback)); }
